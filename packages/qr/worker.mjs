@@ -6,7 +6,7 @@ try {
     try {
       const result = await scanPhoto(Buffer.from(bytes), { thorough: true });
       parentPort.postMessage({ ids: [...new Set(result.matches.flatMap(match => match.upiIds))], decodedSymbols: result.decodedSymbols,
-        scan: result.scan, durationMs: Date.now() - start, width: result.width, height: result.height });
+        scan: result.scan, qrStatus: result.qrStatus, candidates: result.candidates, durationMs: Date.now() - start, width: result.width, height: result.height });
     } catch { parentPort.postMessage({ error: true }); }
   });
   parentPort.postMessage({ ready: true });

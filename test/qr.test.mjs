@@ -61,3 +61,21 @@ test('a QR spanning the four quadrant boundaries is decoded and deduplicated', a
   assert.equal(result.scan.tilesScanned, 9);
   assert.equal(result.scan.passes.length, 20, 'two full-image passes and two passes per section');
 });
+
+test('finder evidence is labelled possible and unreadable rather than QR absent', async () => {
+  const { default: sharp } = await import('sharp');
+  const { scanPhoto } = await import('../packages/qr/jsqr.mjs');
+  const qr = await QRCode.toBuffer('upi://pay?pa=damagedfixture@bank', { width: 320 });
+  const blank = await sharp({ create: { width: 155, height: 130, channels: 3, background: '#fff' } }).png().toBuffer();
+  const damaged = await sharp(qr).composite([{ input: blank, left: 105, top: 105 }]).png().toBuffer();
+  const result = await scanPhoto(damaged, { thorough: true });
+  assert.equal(result.matches.length, 0);
+  assert.equal(result.qrStatus, 'possible_qr_unreadable');
+  assert(result.candidates.length > 0);
+  assert(result.candidates.every(region => region.confidence === 'heuristic'));
+});
+
+test('QR workers can be interrupted without waiting for the reader timeout', async () => {
+  const controller = new AbortController(); controller.abort();
+  await assert.rejects(readQr(Buffer.from('fixture'), 80000, { signal: controller.signal }), /interrupted/);
+});

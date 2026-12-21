@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { readState, updateState, emptyState, readDashboard, redisTraffic, log } from '../lib/store.mjs';
+import { readState, updateState, emptyState, readDashboard, redisTraffic, log, writePhotoRecord, readPhotoRecords } from '../lib/store.mjs';
 import { publishPreview, previewImage } from '../lib/preview.mjs';
-import { READ_RECORDS, WRITE_RECORDS } from '../lib/redis-state.mjs';
+import { READ_RECORDS, WRITE_RECORDS, encodeDashboard } from '../lib/redis-state.mjs';
 import { startRedis } from './helpers/redis-server.mjs';
 
 const binary = process.env.EXPLORER_TEST_REDIS_SERVER || '/usr/bin/redis-server';
@@ -59,6 +59,17 @@ test('real Redis: safe migration, delta transfers, concurrent writes, cold reads
     assert(!('pending' in dashboard.state), 'dashboard does not fetch the queue');
     assert.equal(dashboard.state.stats.pending, 500);
     assert.deepEqual(await readDashboard(dashboard.revision), { unchanged: true, revision: dashboard.revision });
+    assert.equal(await updateState(state => state.stats.photos), 36);
+    assert.deepEqual(await readDashboard(dashboard.revision), { unchanged: true, revision: dashboard.revision }, 'read-only mutations do not write another revision');
+    await writePhotoRecord({ placeId: 'ChIJAuditFixture', index: 1, digest: 'a'.repeat(64), status: 'no_qr_detected', width: 100, height: 200, format: 'jpeg' });
+    assert.equal((await readPhotoRecords('ChIJAuditFixture'))[0].width, 100);
+    assert((await server.command('TTL', `${base}:photos:ChIJAuditFixture`)) > 0);
+    assert(!JSON.stringify(await readState()).includes('ChIJAuditFixture'), 'historical photo audits stay out of operational snapshots');
+    await updateState(state => { state.positives.ChIJLegacyPositive = { shop_name: 'Legacy positive', shop_outlet_section: 'Shop', google_maps_link: 'https://maps.google.com/', upi_ids: ['fixture@bank'], foundAt: new Date().toISOString() }; });
+    const oldSummary = (await readDashboard()).state;
+    delete oldSummary.positives[0].placeId;
+    await server.command('SET', `${base}:v2:dashboard`, encodeDashboard(oldSummary));
+    assert.equal((await readDashboard()).state.positives[0].placeId, 'ChIJLegacyPositive', 'old summaries acquire Place IDs for full-size photo links');
     const beforePreview = redisTraffic().requests;
     assert.equal(await publishPreview(Buffer.from('not-an-image')), null, 'disabled before image decoding');
     assert.equal(await previewImage('00000000-0000-4000-8000-000000000000'), null);

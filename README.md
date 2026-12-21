@@ -1,6 +1,6 @@
 # Google Maps Explorer API
 
-A separate HSR Layout / PIN **560102** explorer with a live web dashboard. Both discovery and photo retrieval use **Google Places API (New)**. There is no Chrome, Playwright, browser scraping, or dependency on the older project's code at runtime.
+A separate HSR Layout / PIN **560102** explorer with a live web dashboard. Discovery and photo retrieval use **Google Places API (New)** only. The deployed app does not require Chrome, Playwright, or a separate gallery worker. Playwright is a development dependency for offline UI tests only.
 
 The app discovers shops using your original 50 storefront categories, their synonyms, and HSR sectors 1–7. It processes API photo slots one by one with jsQR. Every photo goes through full-image passes, a higher-resolution pass for large photos, and all nine overlapping half-frame sections (a 3×3 grid with approximately 50% overlap). Each section is passed to jsQR at the normalized source resolution, both normally and with contrast enhancement. Scanning continues after a match so other sections are checked too. Live Activity reports the completed section count. The 80-second worker timeout still applies; an interrupted scan stays retryable instead of being marked complete. Positive shops appear immediately and can be downloaded as a four-column CSV: name, category, Maps link, UPI IDs.
 
@@ -10,11 +10,11 @@ The app discovers shops using your original 50 storefront categories, their syno
 
 Every run automatically queues any not-yet-completed starter shops **before** new category discovery. Place IDs come directly from their existing Google Maps links, so these shops do not need another Text Search request. Their name/category/link are reused; old UPI IDs and reader-status columns in the CSV are not treated as newly decoded results. The starter data is trusted as the previously verified HSR discovery list; it is not searched or re-geocoded again.
 
-After a shop finishes successfully, its working record is deleted from the pending queue. Positive results remain in the UPI list; negatives retain only their minimal completed Place ID/status. The starter CSV itself is preserved, and completed IDs prevent it from being scanned again on subsequent runs. Errors remain pending for a later retry. A run's shop limit includes starter shops. After the starter queue, selected category queries continue normally; **clear all category selections** before starting if you want to scan only the starter list.
+After a shop finishes successfully, its working record is deleted from the pending queue. Positive results remain in the UPI list; negatives retain their completed Place ID/status; compact photo audit records are stored separately from operational progress. The starter CSV itself is preserved, and completed IDs prevent it from being scanned again on subsequent runs. Errors remain pending for a later retry. A run's shop limit includes starter shops. After the starter queue, selected category queries continue normally; **clear all category selections** before starting if you want to scan only the starter list.
 
 The dashboard shows the starter total and completed/remaining counts. To update the dataset later, replace `starter/shops.csv`, restart/redeploy, and start a new run. All rows remain in the snapshot; duplicate Place IDs are queued once, and links lacking a supported Place ID are reported as invalid rather than resolved through an extra paid search. Existing queue progress and completed results are preserved.
 
-**There is no image archive.** Original photos and QR sections stay in memory inside a workflow step. Local scans can show a temporary thumbnail of the exact downloaded photo, with Google Maps/photo-author attribution. It expires after five minutes and is deleted after decoding. Cloud scans disable previews entirely, so image bytes never pass through Redis. QR analysis and all overlapping section passes still run.
+**API workflow photos stay in memory.** Original API photos and QR sections stay in memory inside a workflow step. Photo bytes never pass through Redis. Local scans can show a temporary thumbnail of the exact downloaded photo, with Google Maps/photo-author attribution. It expires after five minutes and is deleted after decoding. Cloud scans disable previews entirely, so image bytes never pass through Redis. QR analysis and all overlapping section passes still run.
 
 The authenticated `/api/preview` endpoint serves only the current local task's thumbnail, with browser/CDN caching disabled. Viewing it does not trigger extra Google requests. The browser removes completed previews on the next update; fast photos can finish between polls. Photos and raw payment payloads are never stored in workspace state, workflow output, or CSV exports.
 
@@ -85,6 +85,28 @@ jsQR runs in an isolated worker with an 80-second timeout. Photo metadata, media
 
 References: [Vercel Function limits](https://vercel.com/docs/functions/limitations), [Hobby allowances](https://vercel.com/docs/plans/hobby), [Workflow pricing](https://vercel.com/docs/workflows/pricing), [Upstash pricing](https://upstash.com/pricing/redis).
 
+## API-only photo quality and full-image access
+
+Every scan requests `maxWidthPx=4800&maxHeightPx=4800`. Google preserves the returned image's aspect ratio; the app does not crop or re-encode the downloaded response. Preview and decoder working copies are separate. A small API source stays small: these maximum dimensions do not reconstruct missing detail or guarantee the camera original.
+
+Recovering UPI does **not** stop the remaining API photo slots. The app continues scanning all returned slots with jsQR, subject to the selected shop/request limits and pause controls. It has no browser-gallery fallback. Google returns up to ten selected photos, so a photo visible in Maps can be absent from the API response entirely. The missing Ismoke monitor photo is one such example; higher dimension parameters cannot add a missing photo.
+
+Use **Photo details** in a merchant's results row to see the saved dimensions, format and scan status. **Open full API image** requests fresh references and redirects your browser to Google's current largest-allowed image response. Save the image from that browser tab. It sends neither the image bytes nor API key through the browser app's JavaScript, Redis, or a Vercel image proxy. The API key stays on the server. Google's photo selection/order can change, so this opens the current numbered API photo and is not guaranteed to reproduce a historical scan byte-for-byte. Manual photo opens make fresh Google API requests and are separate from the background scan request budget.
+
+Compact API photo audit records are stored separately from operational snapshots (90-day TTL in Redis). The authenticated `GET /api/photos?placeId=...` endpoint reads them on demand. Saved browser-inspection files and retired worker records, if present from earlier diagnostics, are retained as historical data but are no longer scheduled or used by the app.
+
+jsQR remains the only decoder. All nine overlapping sections are checked. A finder-pattern heuristic proposes focused/perspective-corrected attempts and reports **possible QR, unreadable** rather than asserting that a visible-looking code was decoded. Readable non-UPI codes and failed/incomplete scans have separate outcomes.
+
+## Inspect the exact downloaded photos
+
+For a local diagnostic report with numbered original downloads, previews, a contact sheet and per-photo jsQR results:
+
+```bash
+node scripts/inspect-place.mjs "FULL_GOOGLE_MAPS_PLACE_LINK_OR_PLACE_ID" test-results/place-inspection
+```
+
+Run with Node 22 and the configured Google API key. Open `index.html` in the output folder; `report.json` and `report.csv` contain dimensions, original API dimensions, download/scan failures, decoded symbol counts, UPI IDs and section coverage. The script downloads every API-returned photo before scanning and uses no Redis. It allows up to four minutes per local scan, longer than the hosted worker limit. It does not modify the starter CSV or workspace results. Google limits the API to ten photos; this report does not establish complete Maps gallery coverage. The photos are saved locally for this explicit inspection workflow, under the Git-ignored `test-results` directory by default; the app's background scans still do not archive images.
+
 ## Add a shop from a Google Maps link
 
 Use **Add a Google Maps shop** on the dashboard, paste a place link, and select **Find QR & add shop**. The server resolves the place and queues its available photos for jsQR. When no scan is running, this starts a link-only background scan; it does not start the starter list or category searches. During an active scan, imported shops join its queue with priority and share its remaining shop/request limits. Pending imports survive a stopped run. Adding a shop when a scan is paused starts a new link scan; other pending shops remain saved for the next discovery run.
@@ -104,7 +126,7 @@ Decoded UPI IDs appear in **UPI merchants** and the CSV export. Existing positiv
 - API errors, billing/permission errors and exhausted request budgets stop the run rather than creating a request loop. Inspect activity, fix the configuration if needed, and start/resume appropriately. Failed shops remain pending for a later run; the same run does not hammer them repeatedly.
 - Results are observations decoded from photos, not independent verification of the current owner of a payment address. There are no payment requests or transactions.
 
-Review the [Places documentation](https://developers.google.com/maps/documentation/places/web-service/text-search), [photo limits](https://developers.google.com/maps/documentation/places/web-service/place-photos), and [Google Maps Platform content-use terms](https://cloud.google.com/maps-platform/terms), including extraction and derived-content restrictions, for your intended use. Images are not archived, but that alone does not establish compliance with all API terms.
+Review the [Places documentation](https://developers.google.com/maps/documentation/places/web-service/text-search), [photo limits](https://developers.google.com/maps/documentation/places/web-service/place-photos), and [Google Maps Platform content-use terms](https://cloud.google.com/maps-platform/terms), including extraction and derived-content restrictions, for your intended use. The local inspection script saves files only when explicitly run; storage choices alone do not establish compliance with all API terms.
 
 ## Checks
 

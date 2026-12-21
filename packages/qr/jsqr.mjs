@@ -1,5 +1,7 @@
 import sharp from 'sharp';
 import jsQR from 'jsqr';
+import { findCandidates } from './candidates.mjs';
+import { rectify } from './perspective.mjs';
 
 // Parse decoded QR contents only. Never open a payment link or send a payment.
 export function extractUpiIds(payload) {
@@ -69,6 +71,7 @@ export async function scanPhoto(buffer, { thorough = true } = {}) {
   const tiles = thorough ? overlappingTiles(width, height) : [];
   const passes = [];
   let tilesScanned = 0;
+  let candidates = [];
   const runPass = async (pipeline, label) => {
     await decodePass(pipeline, found, seen, label);
     passes.push(label);
@@ -88,6 +91,21 @@ export async function scanPhoto(buffer, { thorough = true } = {}) {
       tilesScanned++;
     }
   }
-  return { matches: found, decodedSymbols: seen.size, width, height,
+  if (thorough && !found.length) {
+    const { data, info } = await sharp(normalized).resize({ width: 1800, height: 1800, fit: 'inside', withoutEnlargement: true }).greyscale().raw().toBuffer({ resolveWithObject: true });
+    const sx = width / info.width, sy = height / info.height;
+    candidates = findCandidates(data, info.width, info.height).map(region => ({ ...region,
+      left: Math.floor(region.left * sx), top: Math.floor(region.top * sy),
+      width: Math.min(width - Math.floor(region.left * sx), Math.ceil(region.width * sx)),
+      height: Math.min(height - Math.floor(region.top * sy), Math.ceil(region.height * sy)),
+      corners: region.corners.map(point => ({ x: point.x * sx, y: point.y * sy })) }));
+    for (const [index, region] of candidates.entries()) {
+      const crop = await sharp(normalized).extract({ left: region.left, top: region.top, width: region.width, height: region.height }).extend({ top: 24, bottom: 24, left: 24, right: 24, background: '#ffffff' }).png().toBuffer();
+      await runPass(sharp(crop).normalise(), `candidate-${index + 1}`);
+      try { await runPass(sharp(await rectify(normalized, region.corners)).normalise().sharpen(), `perspective-${index + 1}`); } catch { /* A candidate is uncertain; keep its evidence without claiming a decode. */ }
+    }
+  }
+  return { matches: found, decodedSymbols: seen.size, width, height, candidates,
+    qrStatus: found.length ? 'upi_decoded' : seen.size ? 'non_upi_qr_decoded' : candidates.length ? 'possible_qr_unreadable' : 'no_qr_detected',
     scan: { complete: true, tilesPlanned: tiles.length, tilesScanned, passes } };
 }

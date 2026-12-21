@@ -37,7 +37,7 @@ try {
       await appendFile(root+'/outgoing.log',url.hostname+url.pathname+'\\n');
       if(url.hostname==='places.googleapis.com'){
         if(url.pathname.endsWith('places:searchText'))return json({places:[{id,displayName:{text:'Offline Fixture Shop'},primaryTypeDisplayName:{text:'Kirana store'},googleMapsUri:'https://www.google.com/maps/search/?api=1&query=Fixture&query_place_id='+id,formattedAddress:'HSR Layout Bengaluru 560102',addressComponents:[{types:['postal_code'],longText:'560102'}]}]});
-        if(url.pathname.includes('/media'))return json({photoUri:'https://lh3.googleusercontent.com/p/offline=s4800'});
+        if(url.pathname.includes('/media'))return json({photoUri:'https://lh3.googleusercontent.com/p/'+'offline'+'=s4800'});
         const placeId=url.pathname.split('/').at(-1);
         return json({id:placeId,displayName:{text:placeId===id?'Offline Fixture Shop':'Imported Fixture Shop'},googleMapsUri:'https://www.google.com/maps/search/?query_place_id='+placeId,photos:[{name:'places/'+placeId+'/photos/fixture',authorAttributions:[{displayName:'Offline Photographer',uri:'https://www.google.com/maps/contrib/fixture'}]}]});
       }
@@ -143,10 +143,19 @@ try {
   await page.getByRole('button', { name: 'Find QR & add shop' }).click();
   await page.getByRole('status').filter({ hasText: 'already has UPI results' }).waitFor();
   await mkdir('test-results', { recursive: true });
+  await page.getByRole('button', { name: 'Photo details', exact: true }).first().click();
+  await page.locator('.photo-record').first().waitFor();
+  const imageLink = page.getByRole('link', { name: 'Open full API image' }).first();
+  const fullPhoto = await context.request.get(base + await imageLink.getAttribute('href'), { maxRedirects: 0 });
+  assert.equal(fullPhoto.status(), 302);
+  assert.match(fullPhoto.headers().location, /^https:\/\/lh3\.googleusercontent\.com\//);
+  assert(!fullPhoto.headers().location.includes('offline-only'));
+  await page.getByRole('button', { name: 'Hide photos', exact: true }).first().click();
   await page.screenshot({ path: 'test-results/desktop.png', fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, 'mobile layout must not overflow');
   await page.screenshot({ path: 'test-results/mobile.png', fullPage: true });
+  const overflow = await page.evaluate(() => ({ overflow: document.documentElement.scrollWidth > innerWidth, elements: [...document.querySelectorAll('body *')].filter(node => node.getBoundingClientRect().right > innerWidth + 1).slice(0, 12).map(node => ({ tag: node.tagName, class: node.className })) }));
+  assert.equal(overflow.overflow, false, `mobile layout must not overflow: ${JSON.stringify(overflow.elements)}`);
   assert.deepEqual(errors, []);
   assert(!(await readFile(join(root, 'data/state.json'), 'utf8')).includes('offline-only'));
   console.log('Production UI/workflow check passed: private login, current-photo preview with attribution, no extra Google requests, deletion after decoding, background run after tab close, results/logs, CSV download, Maps link import and duplicate detection. No real API calls.');

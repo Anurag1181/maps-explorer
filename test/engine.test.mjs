@@ -55,7 +55,7 @@ test('paginated discovery deduplicates; tenth-photo UPI appears live; negative m
     assert(state.logs.filter(entry => entry.event === 'READER_START').every(entry => entry.engine === 'jsqr'), 'all photo analysis uses jsQR');
     assert.equal(state.stats.duplicates, 1);
     assert(!(await readFile(join(dir, 'state.json'), 'utf8')).includes('private-photo-reference'));
-    assert.deepEqual(await readdir(dir), ['state.json'], 'no image or crop files exist');
+    assert.deepEqual((await readdir(dir)).filter(name => name !== 'photo-records'), ['state.json'], 'only state and photo metadata are stored; no image or crop files');
     await pauseJob();
     assert.equal((await chooseTask(job.id)).kind, 'done');
     assert.equal((await readState()).job.status, 'paused');
@@ -81,4 +81,28 @@ test('request budget stops API calls before another request is sent', async () =
     assert.equal((await readState()).job.status, 'budget_reached');
     assert(!(await readFile(join(dir, 'state.json'), 'utf8')).includes('offline-fixture-only'));
   } finally { globalThis.fetch = originalFetch; delete process.env.EXPLORER_DATA_DIR; delete process.env.GOOGLE_MAPS_API_KEY; await rm(dir, { recursive: true, force: true }); }
+});
+
+test('a UPI match in the first photo does not stop remaining API photo downloads', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'explorer-all-api-'));
+  process.env.EXPLORER_DATA_DIR = dir;
+  try {
+    const job = await newJob({ tags: [], maxShops: 1, requestBudget: 30 });
+    const placeId = 'ChIJAllPhotosFixture';
+    await updateState(state => { state.pending[placeId] = { id: placeId, name: 'All photos fixture', category: 'Shop', url: 'https://www.google.com/maps/', tagId: 'starter', results: {} }; });
+    const photos = [{ name: 'first' }, { name: 'second' }, { name: 'third' }];
+    let downloaded = 0, reads = 0;
+    const dependencies = { client: { photos: async () => photos, photo: async () => Buffer.from(`fixture-${++downloaded}`) },
+      preview: { publish: async () => null, remove: async () => {} },
+      readQr: async () => ({ ids: ++reads === 1 ? ['firstphoto@bank'] : [], durationMs: 1 }) };
+    await beginShop(job.id, placeId, dependencies);
+    await processPhoto(job.id, placeId, 0, dependencies);
+    assert.deepEqual((await readState()).positives[placeId].upi_ids, ['firstphoto@bank']);
+    await processPhoto(job.id, placeId, 1, dependencies);
+    await processPhoto(job.id, placeId, 2, dependencies);
+    await finishShop(job.id, placeId);
+    assert.equal(downloaded, 3); assert.equal(reads, 3);
+    assert.equal((await readState()).stats.photos, 3);
+    assert(!('galleryJobs' in await readState()), 'no external gallery tasks are created');
+  } finally { delete process.env.EXPLORER_DATA_DIR; await rm(dir, { recursive: true, force: true }); }
 });

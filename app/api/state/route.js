@@ -14,7 +14,8 @@ export async function GET(request) {
     const result = storageReady ? await readDashboard(since) : { state: await dashboardState(emptyState()), revision: 'setup' };
     headers['X-Explorer-Version'] = result.revision;
     if (result.unchanged) return new Response(null, { status: 204, headers });
-    return Response.json({ ...result.state, ready: keyReady && storageReady && result.state.starter.available,
+    const { gallery, galleryReady, ...publicState } = result.state;
+    return Response.json({ ...publicState, ready: keyReady && storageReady && result.state.starter.available,
       keyReady, storageReady, storageTraffic: redisTraffic() }, { headers });
   } catch { return Response.json({ error: 'Cannot read workspace storage; check your storage settings or Redis quota' }, { status: 503, headers }); }
 }

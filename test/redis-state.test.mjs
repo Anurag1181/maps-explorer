@@ -17,3 +17,18 @@ test('record round trips preserve maps, attempted IDs and log order across pruni
   assert.deepEqual(patch, [['attempted:second', 'true'], ['pending:first', null]]);
   assert.deepEqual(decodeDashboard(encodeDashboard({ example: '✓', values: [1, 2] })), { example: '✓', values: [1, 2] });
 });
+
+test('retired worker history survives state updates without appearing in dashboard data', async () => {
+  const { dashboardState } = await import('../lib/dashboard-state.mjs');
+  const state = emptyState();
+  state.galleryJobs = { oldTask: { status: 'queued', name: 'Retired task' } };
+  state.galleryPhotos = { oldPhoto: { digest: 'historical-digest' } };
+  const before = recordsFor(state), restored = stateFor(before, emptyState);
+  assert.deepEqual(restored.galleryJobs, state.galleryJobs);
+  assert.deepEqual(restored.galleryPhotos, state.galleryPhotos);
+  restored.stats.photos++;
+  assert(changedRecords(before, recordsFor(restored)).every(([key]) => !key.startsWith('gallery')));
+  const dashboard = await dashboardState(restored);
+  assert(!('gallery' in dashboard));
+  assert(!JSON.stringify(dashboard).includes('historical-digest'));
+});
