@@ -13,7 +13,7 @@ export async function POST(request) {
   try {
     const body = await request.json();
     if (body.action === 'pause') { await pauseJob(); return Response.json({ ok: true }); }
-    if (!storageConfigured()) throw new Error('Configure Upstash Redis in Vercel environment variables first');
+    if (!storageConfigured()) throw new Error('Configure Supabase DATABASE_URL in Vercel environment variables first');
     await apiKey();
     if (body.action === 'start') job = await newJob(body.options || {});
     else if (body.action === 'resume') {

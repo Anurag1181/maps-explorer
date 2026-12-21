@@ -10,8 +10,8 @@ import { updateState, readState } from '../lib/store.mjs';
 import { GET } from '../app/api/preview/route.js';
 import { sessionCookie } from '../lib/auth.mjs';
 
-// Never let an exported production Redis configuration affect a local fixture.
-for (const key of ['VERCEL', 'UPSTASH_REDIS_REST_URL', 'UPSTASH_REDIS_REST_TOKEN']) delete process.env[key];
+// Never let an exported production storage configuration affect a local fixture.
+for (const key of ['DATABASE_URL', 'VERCEL', 'UPSTASH_REDIS_REST_URL', 'UPSTASH_REDIS_REST_TOKEN']) delete process.env[key];
 
 test('current preview is private, uncached and removed after completion or interruption', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'explorer-preview-'));

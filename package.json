@@ -12,12 +12,15 @@
     "build": "next build --webpack",
     "start": "next start --hostname 127.0.0.1 --port 3100",
     "test": "node --test test/*.test.mjs",
-    "test:ui": "node scripts/check-ui.mjs"
+    "test:ui": "node scripts/check-ui.mjs",
+    "db:check": "node scripts/database.mjs check",
+    "db:migrate:redis": "node scripts/database.mjs migrate-redis"
   },
   "dependencies": {
     "@explorer/qr": "file:packages/qr",
     "csv-parse": "6.1.0",
     "next": "16.5.3",
+    "pg": "^8.23.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "sharp": "0.34.5",

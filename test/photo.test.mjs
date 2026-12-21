@@ -3,16 +3,16 @@ import assert from 'node:assert/strict';
 import { GET } from '../app/api/photo/route.js';
 import { sessionCookie } from '../lib/auth.mjs';
 
-test('full photo access requests maximum API dimensions, validates hosts, and redirects without proxying bytes or Redis', async () => {
-  const names = ['GOOGLE_MAPS_API_KEY', 'APP_PASSWORD', 'VERCEL', 'UPSTASH_REDIS_REST_URL', 'UPSTASH_REDIS_REST_TOKEN'];
+test('full photo access requests maximum API dimensions, validates hosts, and redirects without proxying bytes or database access', async () => {
+  const names = ['GOOGLE_MAPS_API_KEY', 'APP_PASSWORD', 'VERCEL', 'DATABASE_URL'];
   const original = Object.fromEntries(names.map(key => [key, process.env[key]])), originalFetch = globalThis.fetch;
   process.env.GOOGLE_MAPS_API_KEY = 'offline-photo-key'; process.env.APP_PASSWORD = 'offline-password'; process.env.VERCEL = '1';
-  process.env.UPSTASH_REDIS_REST_URL = 'https://must-not-access-redis.fixture'; process.env.UPSTASH_REDIS_REST_TOKEN = 'offline-token';
+  process.env.DATABASE_URL = 'postgresql://fixture:fixture@must-not-access-database.fixture/postgres';
   const id = 'ChIJPhotoFixture', requests = [];
   let uri = 'https://lh3.googleusercontent.com/p/fixture=w4800-h4800-k-no', photoAvailable = true;
   globalThis.fetch = async (input, options) => {
     const url = new URL(input); requests.push(url);
-    assert.equal(url.hostname, 'places.googleapis.com', 'photo requests never proxy image bytes or access Redis');
+    assert.equal(url.hostname, 'places.googleapis.com', 'photo requests never proxy image bytes or access workspace storage');
     assert.equal(options.headers['X-Goog-Api-Key'], 'offline-photo-key');
     if (url.pathname.endsWith('/media')) {
       assert.equal(url.searchParams.get('maxWidthPx'), '4800');

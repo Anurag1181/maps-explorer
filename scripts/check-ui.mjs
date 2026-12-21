@@ -47,7 +47,7 @@ try {
   `);
   server = spawn(process.execPath, ['--import', pathToFileURL(preload).href, 'node_modules/next/dist/bin/next', 'start', '--hostname', '127.0.0.1', '--port', String(port)], {
     cwd: process.cwd(), env: { ...process.env, NODE_ENV: 'production', NEXT_TELEMETRY_DISABLED: '1', VERCEL: '', GOOGLE_MAPS_API_KEY: 'offline-only',
-      APP_PASSWORD: 'offline-fixture-password', UPSTASH_REDIS_REST_URL: '', UPSTASH_REDIS_REST_TOKEN: '',
+      DATABASE_URL: '', APP_PASSWORD: 'offline-fixture-password', UPSTASH_REDIS_REST_URL: '', UPSTASH_REDIS_REST_TOKEN: '',
       EXPLORER_DATA_DIR: join(root, 'data'), EXPLORER_NAMESPACE: 'offline-only', WORKFLOW_TARGET_WORLD: 'local',
       EXPLORER_STARTER_PATH: join(root, 'starter.csv'),
       WORKFLOW_LOCAL_DATA_DIR: join(root, 'workflow'), WORKFLOW_LOCAL_BASE_URL: base, PORT: String(port) },

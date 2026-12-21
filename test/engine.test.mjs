@@ -7,7 +7,7 @@ import { newJob, discover, beginShop, processPhoto, finishShop, chooseTask, paus
 import { readState, updateState } from '../lib/store.mjs';
 import { clientFor } from '../lib/client.mjs';
 
-for (const key of ['VERCEL', 'UPSTASH_REDIS_REST_URL', 'UPSTASH_REDIS_REST_TOKEN']) delete process.env[key];
+for (const key of ['DATABASE_URL', 'VERCEL', 'UPSTASH_REDIS_REST_URL', 'UPSTASH_REDIS_REST_TOKEN']) delete process.env[key];
 
 test('paginated discovery deduplicates; tenth-photo UPI appears live; negative metadata is discarded; results survive restarts', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'explorer-engine-'));

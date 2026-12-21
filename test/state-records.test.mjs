@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { emptyState, log } from '../lib/store.mjs';
-import { recordsFor, stateFor, changedRecords, encodeDashboard, decodeDashboard } from '../lib/redis-state.mjs';
+import { recordsFor, stateFor, changedRecords, encodeDashboard, decodeDashboard } from '../lib/state-records.mjs';
 
 test('record round trips preserve maps, attempted IDs and log order across pruning', () => {
   const state = emptyState();

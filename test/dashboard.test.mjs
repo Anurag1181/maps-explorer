@@ -8,7 +8,7 @@ import { updateState, log } from '../lib/store.mjs';
 
 test('dashboard returns compact state and no body for unchanged revisions', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'dashboard-fixture-'));
-  const names = ['VERCEL', 'UPSTASH_REDIS_REST_URL', 'UPSTASH_REDIS_REST_TOKEN', 'APP_PASSWORD', 'EXPLORER_DATA_DIR', 'GOOGLE_MAPS_API_KEY'];
+  const names = ['DATABASE_URL', 'VERCEL', 'UPSTASH_REDIS_REST_URL', 'UPSTASH_REDIS_REST_TOKEN', 'APP_PASSWORD', 'EXPLORER_DATA_DIR', 'GOOGLE_MAPS_API_KEY'];
   const original = Object.fromEntries(names.map(key => [key, process.env[key]]));
   for (const key of names) delete process.env[key];
   process.env.EXPLORER_DATA_DIR = dir; process.env.GOOGLE_MAPS_API_KEY = 'offline-only';

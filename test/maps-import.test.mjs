@@ -41,7 +41,7 @@ test('coordinate links require one exact name match within 100m', async () => {
 
 test('manual link scan skips CSV discovery, decodes into results, and deduplicates imports', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'maps-import-'));
-  for (const key of ['VERCEL', 'UPSTASH_REDIS_REST_URL', 'UPSTASH_REDIS_REST_TOKEN']) delete process.env[key];
+  for (const key of ['DATABASE_URL', 'VERCEL', 'UPSTASH_REDIS_REST_URL', 'UPSTASH_REDIS_REST_TOKEN']) delete process.env[key];
   process.env.EXPLORER_DATA_DIR = dir;
   process.env.EXPLORER_STARTER_PATH = join(dir, 'nonexistent.csv');
   try {

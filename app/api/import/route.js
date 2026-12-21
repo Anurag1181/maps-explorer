@@ -13,7 +13,7 @@ export async function POST(request) {
   if (!sameOrigin(request)) return Response.json({ error: 'Invalid request origin' }, { status: 403 });
   let queued;
   try {
-    if (!storageConfigured()) throw new Error('Configure Upstash Redis first');
+    if (!storageConfigured()) throw new Error('Configure Supabase DATABASE_URL first');
     const body = await request.json();
     const client = new PlacesClient(await apiKey(), { onRequest: async () => { await updateState(state => { state.stats.requests++; }); } });
     const shop = await resolveMapsLink(body.url, client);

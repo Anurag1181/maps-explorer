@@ -1,6 +1,6 @@
 import { authorized } from '../../../lib/auth.mjs';
 import { apiKey, storageConfigured } from '../../../lib/config.mjs';
-import { readDashboard, emptyState, redisTraffic } from '../../../lib/store.mjs';
+import { readDashboard, emptyState, databaseTraffic } from '../../../lib/store.mjs';
 import { dashboardState } from '../../../lib/dashboard-state.mjs';
 export const dynamic = 'force-dynamic';
 export async function GET(request) {
@@ -16,6 +16,6 @@ export async function GET(request) {
     if (result.unchanged) return new Response(null, { status: 204, headers });
     const { gallery, galleryReady, ...publicState } = result.state;
     return Response.json({ ...publicState, ready: keyReady && storageReady && result.state.starter.available,
-      keyReady, storageReady, storageTraffic: redisTraffic() }, { headers });
-  } catch { return Response.json({ error: 'Cannot read workspace storage; check your storage settings or Redis quota' }, { status: 503, headers }); }
+      keyReady, storageReady, storageTraffic: databaseTraffic() }, { headers });
+  } catch { return Response.json({ error: 'Cannot read workspace storage; check your storage settings or Supabase connection' }, { status: 503, headers }); }
 }

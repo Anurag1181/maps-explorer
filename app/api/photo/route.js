@@ -11,7 +11,7 @@ export async function GET(request) {
   const placeId = params.get('placeId') || '', index = params.get('photo') || '';
   if (!/^[a-z\d_-]{10,256}$/iu.test(placeId) || !/^(?:[1-9]|10)$/u.test(index)) return Response.json({ error: 'Use a valid Place ID and photo number from 1 to 10' }, { status: 400, headers });
   try {
-    // Read-only access: no image bytes, Redis operations, or browser worker.
+    // Read-only access: no image bytes, database operations, or browser worker.
     // Fresh photo references are required because Google can change/expire them.
     const client = new PlacesClient(await apiKey());
     const photos = await client.photos(placeId), photo = photos[Number(index) - 1];

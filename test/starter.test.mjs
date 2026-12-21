@@ -7,7 +7,7 @@ import { readStarterList, loadStarter, starterPlaceId, starterProgress } from '.
 import { newJob, chooseTask, beginShop, finishShop } from '../lib/engine.mjs';
 import { readState, updateState } from '../lib/store.mjs';
 
-for (const key of ['VERCEL', 'UPSTASH_REDIS_REST_URL', 'UPSTASH_REDIS_REST_TOKEN']) delete process.env[key];
+for (const key of ['DATABASE_URL', 'VERCEL', 'UPSTASH_REDIS_REST_URL', 'UPSTASH_REDIS_REST_TOKEN']) delete process.env[key];
 
 test('starter rows run before discovery, complete once, and never modify their CSV', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'explorer-starter-'));
