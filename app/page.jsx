@@ -42,22 +42,48 @@ export default function Dashboard() {
   const [copied, setCopied] = useState(''), [connection, setConnection] = useState('Connecting');
   const [mapsLink, setMapsLink] = useState(''), [importing, setImporting] = useState(false), [importMessage, setImportMessage] = useState('');
   const initialized = useRef(false);
+  const polling = useRef({ version: '', failures: 0, pending: null });
   async function refresh() {
-    try {
-      const response = await fetch('/api/state', { cache: 'no-store' });
-      const value = await response.json();
-      if (response.status === 401) { setLocked(true); setConnection('Private workspace'); return; }
-      if (!response.ok) throw new Error(value.error);
-      setData(value); setLocked(false); setConnection('Live updates');
-      if (!initialized.current) {
-        const existing = value.job && [...liveStatuses, 'paused', 'error'].includes(value.job.status) ? value.job.options : null;
-        setSelected(existing?.tags || value.categories.map(tag => tag.id));
-        if (existing) { setMaxShops(existing.maxShops); setRequestBudget(existing.requestBudget); }
-        initialized.current = true;
-      }
-    } catch (error) { setConnection('Reconnecting'); setError(error.message || 'Cannot reach the server'); }
+    if (polling.current.pending) return polling.current.pending;
+    const task = (async () => {
+      try {
+        const since = polling.current.version;
+        const response = await fetch(`/api/state${since ? `?since=${encodeURIComponent(since)}` : ''}`, { cache: 'no-store', signal: AbortSignal.timeout(20000) });
+        if (response.status === 204) { polling.current.failures = 0; setLocked(false); setConnection('Live updates'); return; }
+        const value = await response.json();
+        if (response.status === 401) { setLocked(true); setConnection('Private workspace'); return; }
+        if (!response.ok) throw new Error(value.error);
+        polling.current.version = response.headers.get('X-Explorer-Version') || '';
+        polling.current.failures = 0;
+        setData(value); setLocked(false); setConnection('Live updates');
+        if (!initialized.current) {
+          const existing = value.job && [...liveStatuses, 'paused', 'error'].includes(value.job.status) ? value.job.options : null;
+          setSelected(existing?.tags || value.categories.map(tag => tag.id));
+          if (existing) { setMaxShops(existing.maxShops); setRequestBudget(existing.requestBudget); }
+          initialized.current = true;
+        }
+      } catch (error) {
+        polling.current.failures++;
+        setConnection('Reconnecting'); setError(error.message || 'Cannot reach the server');
+      } finally { polling.current.pending = null; }
+    })();
+    polling.current.pending = task;
+    return task;
   }
-  useEffect(() => { refresh(); const timer = setInterval(refresh, 2500); return () => clearInterval(timer); }, []);
+  useEffect(() => {
+    let timer, stopped = false;
+    async function poll() {
+      if (stopped || document.hidden) return;
+      await refresh();
+      if (stopped || document.hidden) return;
+      const failures = polling.current.failures;
+      const delay = failures ? Math.min(300000, 15000 * 2 ** Math.min(failures, 5)) : liveStatuses.includes(data?.job?.status) ? 15000 : 60000;
+      clearTimeout(timer); timer = setTimeout(poll, delay);
+    }
+    function visibility() { clearTimeout(timer); if (!document.hidden) poll(); }
+    poll(); document.addEventListener('visibilitychange', visibility);
+    return () => { stopped = true; clearTimeout(timer); document.removeEventListener('visibilitychange', visibility); };
+  }, [data?.job?.status]);
   async function control(action) {
     setBusy(true); setError('');
     try {
@@ -83,7 +109,7 @@ export default function Dashboard() {
     try {
       const response = await fetch('/api/session', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password }) });
       const body = await response.json(); if (!response.ok) throw new Error(body.error);
-      setPassword(''); await refresh();
+      polling.current.version = ''; setPassword(''); await refresh();
     } catch (error) { setError(error.message); } finally { setBusy(false); }
   }
   const active = liveStatuses.includes(data?.job?.status);
@@ -120,7 +146,7 @@ export default function Dashboard() {
             <section className="panel results-panel"><div className="section-heading"><div><h2>UPI merchants <span className="count">{number(stats.positives)}</span></h2><p>Only shops with a successfully decoded UPI ID appear here.</p></div><span className="tiny-live"><i /> Updated live</span></div><div className="results-search"><input className="search" aria-label="Search UPI results" placeholder="Search shop, category or UPI ID…" value={shopSearch} onChange={event => setShopSearch(event.target.value)} /></div>
               {results.length ? <div className="table-wrap"><table><thead><tr><th>SHOP / CATEGORY</th><th>UPI ID</th><th>LOCATION</th></tr></thead><tbody>{results.map(row => <tr key={row.google_maps_link}><td><strong>{row.shop_name}</strong><small>{row.shop_outlet_section}</small></td><td>{row.upi_ids.map(id => <button className="upi" title="Copy UPI ID" key={id} onClick={async () => { try { await navigator.clipboard.writeText(id); setCopied(id); setTimeout(() => setCopied(''), 2000); } catch { setError('Unable to copy. Select the UPI ID to copy it manually.'); } }}>{id}<span>{copied === id ? '✓' : '⧉'}</span></button>)}</td><td><a className="map-link" href={mapUrl(row.google_maps_link)} target="_blank" rel="noreferrer">Maps ↗</a></td></tr>)}</tbody></table></div> : <div className="empty"><div className="empty-icon">⌁</div><h3>{shopSearch ? 'No matching merchants' : 'Your discoveries will appear here'}</h3><p>{shopSearch ? 'Try a different name, category or UPI ID.' : 'Start a scan. When a photo yields a UPI ID, the shop appears here automatically.'}</p><span>No image archive. Just the IDs you need.</span></div>}
             </section>
-          </div><aside className="right-column"><section className="panel activity-panel"><div className="section-heading"><h2>Live activity</h2><span className="activity-dot" /></div><div className="current-task"><div className="eyebrow">CURRENT TASK</div>{task.preview ? <CurrentPhoto key={task.preview.id} preview={task.preview} shop={task.title} photo={task.photo} total={task.total} /> : task.showPhoto && <div className="photo-loading">{task.placeholder}</div>}<strong>{task.title}</strong><p>{task.detail}</p></div><div className="activity-list" aria-live="polite">{data?.logs.length ? [...data.logs].reverse().map(entry => <div className={`event ${entry.event.includes('ERROR') ? 'event-error' : ''}`} key={entry.id}><span className="event-point" /><div><div className="event-top"><b>{pretty(entry.event).toLowerCase()}</b><time>{new Date(entry.time).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</time></div>{entry.shop && <strong>{entry.shop}</strong>}<p>{entry.message}</p>{(entry.photo || entry.engine) && <small>{entry.photo ? `Photo ${entry.photo}/${entry.total}` : ''}{entry.engine === 'jsqr' ? ' · jsQR' : ''}{entry.durationMs ? ` · ${(entry.durationMs / 1000).toFixed(1)}s` : ''}</small>}{entry.ids?.length > 0 && <code>{entry.ids.join(', ')}</code>}</div></div>) : <div className="logs-empty">Scan events will show here as discovery and photo analysis progress.</div>}</div><div className="activity-footer">Latest 300 events · Refreshes every 2.5 seconds</div></section><div className="quiet-note"><strong>Built to keep moving.</strong><p>On Vercel, background scans continue after you close this tab. Reopen this workspace to see progress.</p><p>Google API and hosting allowances apply.</p></div></aside></div>
+          </div><aside className="right-column"><section className="panel activity-panel"><div className="section-heading"><h2>Live activity</h2><span className="activity-dot" /></div><div className="current-task"><div className="eyebrow">CURRENT TASK</div>{task.preview ? <CurrentPhoto key={task.preview.id} preview={task.preview} shop={task.title} photo={task.photo} total={task.total} /> : task.showPhoto && <div className="photo-loading">{task.placeholder}</div>}<strong>{task.title}</strong><p>{task.detail}</p></div><div className="activity-list" aria-live="polite">{data?.logs.length ? [...data.logs].reverse().map(entry => <div className={`event ${entry.event.includes('ERROR') ? 'event-error' : ''}`} key={entry.id}><span className="event-point" /><div><div className="event-top"><b>{pretty(entry.event).toLowerCase()}</b><time>{new Date(entry.time).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</time></div>{entry.shop && <strong>{entry.shop}</strong>}<p>{entry.message}</p>{(entry.photo || entry.engine) && <small>{entry.photo ? `Photo ${entry.photo}/${entry.total}` : ''}{entry.engine === 'jsqr' ? ' · jsQR' : ''}{entry.durationMs ? ` · ${(entry.durationMs / 1000).toFixed(1)}s` : ''}</small>}{entry.ids?.length > 0 && <code>{entry.ids.join(', ')}</code>}</div></div>) : <div className="logs-empty">Scan events will show here as discovery and photo analysis progress.</div>}</div><div className="activity-footer">Latest 60 events · 15s while scanning · 60s when idle</div></section><div className="quiet-note"><strong>Built to keep moving.</strong><p>On Vercel, background scans continue after you close this tab. Reopen this workspace to see progress.</p><p>Google API and hosting allowances apply.</p>{data?.storageTraffic?.requests > 0 && <p>Redis transfer observed by this server process: {((data.storageTraffic.bytesSent + data.storageTraffic.bytesReceived) / 1000000).toFixed(2)} MB. Resets on server restart; check Upstash for monthly totals.</p>}</div></aside></div>
         </>}
         <footer><span>MAPS EXPLORER <b>·</b> HSR Layout</span><span>API discovery · jsQR · No image archive</span></footer>
       </main>

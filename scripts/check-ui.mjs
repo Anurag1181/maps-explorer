@@ -28,7 +28,7 @@ try {
     const json=value=>new Response(JSON.stringify(value),{headers:{'Content-Type':'application/json'}});
     const originalEmit=Worker.prototype.emit;
     Worker.prototype.emit=function(event,message,...rest){
-      if(event==='message' && Array.isArray(message?.ids)){setTimeout(()=>originalEmit.call(this,event,message,...rest),6000);return true;}
+      if(event==='message' && Array.isArray(message?.ids)){setTimeout(()=>originalEmit.call(this,event,message,...rest),20000);return true;}
       return originalEmit.call(this,event,message,...rest);
     };
     globalThis.fetch=async(input,options={})=>{
