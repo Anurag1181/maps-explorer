@@ -16,6 +16,8 @@ let serverLogs = '';
 try {
   const qr = await QRCode.toBuffer('upi://pay?pa=offlinefixture@bank&pn=Fixture', { width: 320 });
   await writeFile(join(root, 'fixture.png'), qr);
+  const starterCsv = 'shop_name,shop_outlet_section,google_maps_link\nOffline Fixture Shop,Kirana store,https://www.google.com/maps/place/Fixture/data=!19sChIJOfflineFixture\n';
+  await writeFile(join(root, 'starter.csv'), starterCsv);
   const preload = join(root, 'mock.mjs');
   await writeFile(preload, `
     import {readFile,appendFile} from 'node:fs/promises';
@@ -36,7 +38,8 @@ try {
       if(url.hostname==='places.googleapis.com'){
         if(url.pathname.endsWith('places:searchText'))return json({places:[{id,displayName:{text:'Offline Fixture Shop'},primaryTypeDisplayName:{text:'Kirana store'},googleMapsUri:'https://www.google.com/maps/search/?api=1&query=Fixture&query_place_id='+id,formattedAddress:'HSR Layout Bengaluru 560102',addressComponents:[{types:['postal_code'],longText:'560102'}]}]});
         if(url.pathname.includes('/media'))return json({photoUri:'https://lh3.googleusercontent.com/p/offline=s4800'});
-        return json({photos:[{name:'places/'+id+'/photos/fixture',authorAttributions:[{displayName:'Offline Photographer',uri:'https://www.google.com/maps/contrib/fixture'}]}]});
+        const placeId=url.pathname.split('/').at(-1);
+        return json({id:placeId,displayName:{text:placeId===id?'Offline Fixture Shop':'Imported Fixture Shop'},googleMapsUri:'https://www.google.com/maps/search/?query_place_id='+placeId,photos:[{name:'places/'+placeId+'/photos/fixture',authorAttributions:[{displayName:'Offline Photographer',uri:'https://www.google.com/maps/contrib/fixture'}]}]});
       }
       if(url.hostname==='lh3.googleusercontent.com')return new Response(await readFile(root+'/fixture.png'),{headers:{'Content-Type':'image/png'}});
       throw new Error('Offline check blocked an unexpected external request');
@@ -46,6 +49,7 @@ try {
     cwd: process.cwd(), env: { ...process.env, NODE_ENV: 'production', NEXT_TELEMETRY_DISABLED: '1', VERCEL: '', GOOGLE_MAPS_API_KEY: 'offline-only',
       APP_PASSWORD: 'offline-fixture-password', UPSTASH_REDIS_REST_URL: '', UPSTASH_REDIS_REST_TOKEN: '',
       EXPLORER_DATA_DIR: join(root, 'data'), EXPLORER_NAMESPACE: 'offline-only', WORKFLOW_TARGET_WORLD: 'local',
+      EXPLORER_STARTER_PATH: join(root, 'starter.csv'),
       WORKFLOW_LOCAL_DATA_DIR: join(root, 'workflow'), WORKFLOW_LOCAL_BASE_URL: base, PORT: String(port) },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -102,6 +106,10 @@ try {
   assert.equal(state.positives?.[0]?.upi_ids[0], 'offlinefixture@bank');
   assert.equal(state.job.status, 'shop_limit_reached');
   assert(state.logs.some(entry => entry.event === 'READER_RESULT'));
+  assert.equal(state.starter.completed, 1);
+  assert.equal(state.starter.queued, 0);
+  assert.equal(await readFile(join(root, 'starter.csv'), 'utf8'), starterCsv, 'starter CSV remains unchanged');
+  assert(!(await readFile(join(root, 'outgoing.log'), 'utf8')).includes('searchText'), 'starter list needs no paid search requests');
   assert.equal((await context.request.get(base + '/api/preview?id=' + previewId)).status(), 404, 'finished image is no longer served');
   page = await context.newPage();
   page.on('pageerror', error => errors.push(error.message));
@@ -114,6 +122,23 @@ try {
   assert(csv.includes('Offline Fixture Shop'));
   assert(csv.includes('offlinefixture@bank'));
   assert.equal(csv.trim().split('\n').length, 2);
+  await page.getByLabel('Google Maps link', { exact: true }).fill('https://www.google.com/maps/search/?query_place_id=ChIJImportedFixture');
+  await page.getByRole('button', { name: 'Find QR & add shop' }).click();
+  await page.getByRole('status').filter({ hasText: 'Imported Fixture Shop queued' }).waitFor();
+  await page.getByRole('cell', { name: 'Imported Fixture Shop' }).waitFor({ timeout: 60000 });
+  for (let i = 0; i < 60; i++) {
+    const imported = await (await context.request.get(base + '/api/state')).json();
+    if (imported.job.status === 'completed') break;
+    if (imported.job.status === 'error') throw new Error(imported.job.error);
+    await wait(500);
+  }
+  const imported = await (await context.request.get(base + '/api/state')).json();
+  assert.equal(imported.positives.length, 2);
+  assert.equal(imported.job.manualOnly, true);
+  assert.equal(imported.job.status, 'completed');
+  await page.getByLabel('Google Maps link', { exact: true }).fill('https://www.google.com/maps/search/?query_place_id=ChIJImportedFixture');
+  await page.getByRole('button', { name: 'Find QR & add shop' }).click();
+  await page.getByRole('status').filter({ hasText: 'already has UPI results' }).waitFor();
   await mkdir('test-results', { recursive: true });
   await page.screenshot({ path: 'test-results/desktop.png', fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
@@ -121,7 +146,7 @@ try {
   await page.screenshot({ path: 'test-results/mobile.png', fullPage: true });
   assert.deepEqual(errors, []);
   assert(!(await readFile(join(root, 'data/state.json'), 'utf8')).includes('offline-only'));
-  console.log('Production UI/workflow check passed: private login, current-photo preview with attribution, no extra Google requests, deletion after decoding, background run after tab close, results/logs and CSV download. No real API calls.');
+  console.log('Production UI/workflow check passed: private login, current-photo preview with attribution, no extra Google requests, deletion after decoding, background run after tab close, results/logs, CSV download, Maps link import and duplicate detection. No real API calls.');
 } catch (error) {
   // Synthetic fixture logs contain no real keys or production data.
   console.error(serverLogs.slice(-9000));

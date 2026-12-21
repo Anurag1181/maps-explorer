@@ -16,9 +16,11 @@
   },
   "dependencies": {
     "@explorer/qr": "file:packages/qr",
+    "csv-parse": "6.1.0",
     "next": "16.5.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "sharp": "0.34.5",
     "workflow": "5.13.2"
   },
   "devDependencies": {

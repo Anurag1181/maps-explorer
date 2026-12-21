@@ -4,6 +4,16 @@ A separate HSR Layout / PIN **560102** explorer with a live web dashboard. Both 
 
 The app discovers shops using your original 50 storefront categories, their synonyms, and HSR sectors 1–7. It processes API photo slots one by one with ZXing-C++ (via the locally installed `zxing-wasm` build) and jsQR. By default jsQR is a fallback; the dashboard can run both readers on every photo. Positive shops appear immediately and can be downloaded as a four-column CSV: name, category, Maps link, UPI IDs.
 
+## Included starter list
+
+`starter/shops.csv` contains the complete **487-row snapshot** of the existing `google-maps-shop-scraper/output/locations-3000/shops.csv` supplied for this project. The original CSV is untouched. The snapshot stays in the new project and is included in Vercel's deployment files.
+
+Every run automatically queues any not-yet-completed starter shops **before** new category discovery. Place IDs come directly from their existing Google Maps links, so these shops do not need another Text Search request. Their name/category/link are reused; old UPI IDs and reader-status columns in the CSV are not treated as newly decoded results. The starter data is trusted as the previously verified HSR discovery list; it is not searched or re-geocoded again.
+
+After a shop finishes successfully, its working record is deleted from the pending queue. Positive results remain in the UPI list; negatives retain only their minimal completed Place ID/status. The starter CSV itself is preserved, and completed IDs prevent it from being scanned again on subsequent runs. Errors remain pending for a later retry. A run's shop limit includes starter shops. After the starter queue, selected category queries continue normally; **clear all category selections** before starting if you want to scan only the starter list.
+
+The dashboard shows the starter total and completed/remaining counts. To update the dataset later, replace `starter/shops.csv`, restart/redeploy, and start a new run. All rows remain in the snapshot; duplicate Place IDs are queued once, and links lacking a supported Place ID are reported as invalid rather than resolved through an extra paid search. Existing queue progress and completed results are preserved.
+
 **There is no image archive.** Original photos and QR crops live only in memory inside an individual workflow step. Live Activity shows a resized thumbnail of the exact downloaded photo being analysed. The thumbnail stays in process memory locally, or in a separate temporary Redis key on Vercel so the dashboard can access it across function instances. It is deleted in the photo task's cleanup, including reader failure/pause paths, and has a five-minute expiry as a crash/deletion-failure fallback. No image bytes enter durable workspace state or workflow return values. Signed photo URLs, photo resource names and raw payment payloads are not saved. Minimal Place IDs and completion status survive negative scans so those shops are not processed repeatedly. Pending shops retain working metadata until processed. The latest 300 activity events are retained separately and can include negative shop names for diagnostics.
 
 The authenticated `/api/preview` endpoint serves only the current task's thumbnail, with browser/CDN caching disabled and Google Maps/photo-author attribution. Displaying it adds no Google API photo requests: it reuses the buffer already downloaded for decoding. The full-resolution decoder input is unchanged. The frontend removes the image on its next live update after analysis completes (normally within 2.5 seconds) and revokes its browser object URL. Fast photos may finish between refreshes and never be shown. The endpoint returns 404 once the preview is deleted, expired, or no longer current. Redis preview operations count toward Redis usage. Thumbnails never enter CSV exports or activity history.
@@ -62,6 +72,14 @@ This is a compatible architecture, **not a guarantee that every scan is free**. 
 The readers run in isolated workers with an 80-second timeout each. Photo metadata, media lookup and image download have 20-second request timeouts each. One photo step is designed to stay below the Hobby duration limit. A platform termination still may interrupt a step. Durable workflows recover completed steps; a crash after an external request but before its completion is saved can cause a repeated request on recovery. Exactly-once external billing is not guaranteed.
 
 References: [Vercel Function limits](https://vercel.com/docs/functions/limitations), [Hobby allowances](https://vercel.com/docs/plans/hobby), [Workflow pricing](https://vercel.com/docs/workflows/pricing), [Upstash pricing](https://upstash.com/pricing/redis).
+
+## Add a shop from a Google Maps link
+
+Use **Add a Google Maps shop** on the dashboard, paste a place link, and select **Find QR & add shop**. The server resolves the place and queues its available photos for the same ZXing/jsQR readers. When no scan is running, this starts a link-only background scan; it does not start the starter list or category searches. During an active scan, imported shops join its queue with priority and share its remaining shop/request limits. Pending imports survive a stopped run. Adding a shop when a scan is paused starts a new link scan; other pending shops remain saved for the next discovery run.
+
+Supported inputs include full links containing `query_place_id`, `!19s`, or a Place ID in `!1s`, and `maps.app.goo.gl` / `goo.gl/maps` share links that expand to a supported place. Links with a shop name and precise place coordinates are resolved only when exactly one API result has the same name within 100 metres. Ambiguous links return an error rather than adding a guessed shop. Explicit imports can be outside the discovery area.
+
+Decoded UPI IDs appear in **UPI merchants** and the CSV export. Existing positive shops are deduplicated; a previous negative shop can be checked again. Up to 10 API photos are checked, so a payment QR may not be available or readable. Photos are temporary; the app saves decoded UPI IDs rather than QR image files. API access and persistent storage must be configured. The linked-place lookup counts in the workspace request total; background photo work uses the active scan budget.
 
 ## Discovery, photos and resume behavior
 
