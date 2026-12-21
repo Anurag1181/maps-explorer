@@ -1,0 +1,88 @@
+# Google Maps Explorer API
+
+A separate HSR Layout / PIN **560102** explorer with a live web dashboard. Both discovery and photo retrieval use **Google Places API (New)**. There is no Chrome, Playwright, browser scraping, or dependency on the older project's code at runtime.
+
+The app discovers shops using your original 50 storefront categories, their synonyms, and HSR sectors 1–7. It processes API photo slots one by one with ZXing-C++ (via the locally installed `zxing-wasm` build) and jsQR. By default jsQR is a fallback; the dashboard can run both readers on every photo. Positive shops appear immediately and can be downloaded as a four-column CSV: name, category, Maps link, UPI IDs.
+
+**There is no image archive.** Original photos and QR crops live only in memory inside an individual workflow step. Live Activity shows a resized thumbnail of the exact downloaded photo being analysed. The thumbnail stays in process memory locally, or in a separate temporary Redis key on Vercel so the dashboard can access it across function instances. It is deleted in the photo task's cleanup, including reader failure/pause paths, and has a five-minute expiry as a crash/deletion-failure fallback. No image bytes enter durable workspace state or workflow return values. Signed photo URLs, photo resource names and raw payment payloads are not saved. Minimal Place IDs and completion status survive negative scans so those shops are not processed repeatedly. Pending shops retain working metadata until processed. The latest 300 activity events are retained separately and can include negative shop names for diagnostics.
+
+The authenticated `/api/preview` endpoint serves only the current task's thumbnail, with browser/CDN caching disabled and Google Maps/photo-author attribution. Displaying it adds no Google API photo requests: it reuses the buffer already downloaded for decoding. The full-resolution decoder input is unchanged. The frontend removes the image on its next live update after analysis completes (normally within 2.5 seconds) and revokes its browser object URL. Fast photos may finish between refreshes and never be shown. The endpoint returns 404 once the preview is deleted, expired, or no longer current. Redis preview operations count toward Redis usage. Thumbnails never enter CSV exports or activity history.
+
+## Local startup
+
+Use **Node.js 22**. The older scraper can continue using Node 18. With Node 22 selected:
+
+```bash
+cd /home/anurag132200/Desktop/btp/google-maps-explorer-api
+npm ci
+npm run dev
+```
+
+Open **http://localhost:3100**. If your terminal still uses Node 18, you can launch with an isolated Node 22 package instead of replacing the system runtime:
+
+```bash
+npm ci
+npm run dev:node22
+```
+
+The Node 18 `npm ci` may print engine warnings; the application itself must run on Node 22. Use Node 22 for a production build as well.
+
+For local use, the key loader reads an exported `GOOGLE_MAPS_API_KEY`, this project's `.env.local`/`.env`, then **`../google-maps-shop-scraper/.env`**. It reads the existing key without copying or displaying it. That last fallback only exists locally; on Vercel set the key in the dashboard. Prefer the replacement for any key previously shared in chat. Enabling APIs and supplying a key do not establish permission for every use of the data.
+
+Local application data is stored in `data/state.json` with atomic writes and process locks. Workflow execution state is maintained by Workflow SDK under `.workflow-data/`. Both directories are ignored by Git. A local run requires the local server/computer to remain on. No scan begins on startup: the **Start API scan** button creates a job.
+
+## Deploy to Vercel Hobby
+
+The project is structured for **Vercel's free Hobby plan**: small HTTP handlers, a durable Workflow, one photo per processing step, bounded reader timeouts, and external persistent storage. A completed local production build is necessary but does not provision your cloud account or verify its quotas.
+
+1. Push this project to your Git repository, excluding `.env*`, `data`, `.workflow-data`, and `node_modules`.
+2. Import the repository into Vercel. If the repository contains the BTP root, set **Root Directory** to `google-maps-explorer-api`. Select Next.js and Node.js **22.x**. Use the default `npm run build` build command.
+3. Create/connect an **Upstash Redis** database through the Vercel Marketplace or Upstash console. A compatible free plan can be used within its allowances. Supply its REST URL and token; no TCP Redis connection or Redis server on your laptop is needed.
+4. Set these server environment variables for the deployment:
+
+| Variable | Value |
+| --- | --- |
+| `GOOGLE_MAPS_API_KEY` | Your key with Places API (New) enabled and billing configured |
+| `APP_PASSWORD` | A private workspace password you choose |
+| `UPSTASH_REDIS_REST_URL` | Redis HTTPS REST endpoint |
+| `UPSTASH_REDIS_REST_TOKEN` | Redis REST token with read/write permission |
+| `EXPLORER_NAMESPACE` | Optional; default `maps-explorer-v1` |
+
+5. In Vercel **Settings → Environment Variables**, enable **Enable access to System Environment Variables** before deploying. Workflow SDK needs `VERCEL_DEPLOYMENT_ID` at build and runtime to generate the managed queue handler and select Vercel's durable backend. Do not set `WORKFLOW_TARGET_WORLD=local` on Vercel. Redeploy after changing this setting.
+6. Deploy and open the app. Sign in with `APP_PASSWORD`. Confirm the setup notice is gone, select categories, and start with a small shop/request limit.
+
+Use a distinct namespace/database for Preview deployments so previews do not write production scan state. Preview and Production environment variables are configured separately in Vercel. The app refuses cloud scanning without hosted storage, and cloud access fails closed if `APP_PASSWORD` is absent. API keys are only read by the server and never placed in browser JavaScript. If your key is restricted to your laptop's public IP, adjust its restrictions for the cloud execution environment; otherwise Vercel calls will return permission errors. Keep its API restrictions limited to the required Places API.
+
+The Workflow integration installs the managed queue routes automatically. It has no cron dependency and does not depend on an open browser tab. On Vercel, after the job starts, you can close the tab and turn off your computer. Vercel executes the steps and Redis retains results/progress. Reopen the same app to see current progress and download CSV results. The dashboard polls every 2.5 seconds; requests only read progress and do not drive the worker.
+
+## What “free-tier deployable” means
+
+This is a compatible architecture, **not a guarantee that every scan is free**. Vercel Hobby currently limits each function/step to 300 seconds and includes 4 active CPU-hours monthly. Workflow event/data limits, Redis free allowances, and Google API quotas/billing apply independently. Image decoding consumes CPU; a 500-shop, 5,000-image run can exceed a free compute allowance. The API request limit controls outgoing Places requests, not dollars or CPU time.
+
+The readers run in isolated workers with an 80-second timeout each. Photo metadata, media lookup and image download have 20-second request timeouts each. One photo step is designed to stay below the Hobby duration limit. A platform termination still may interrupt a step. Durable workflows recover completed steps; a crash after an external request but before its completion is saved can cause a repeated request on recovery. Exactly-once external billing is not guaranteed.
+
+References: [Vercel Function limits](https://vercel.com/docs/functions/limitations), [Hobby allowances](https://vercel.com/docs/plans/hobby), [Workflow pricing](https://vercel.com/docs/workflows/pricing), [Upstash pricing](https://upstash.com/pricing/redis).
+
+## Discovery, photos and resume behavior
+
+- Text Search requests use category/synonym phrases for HSR overall and sectors 1–7, with pagination. The response requests only the name, category, Maps URI, address components and address needed for verification. Structured postal code must equal `560102`, and the address must identify HSR. Missing or mismatched addresses are excluded conservatively.
+- Discovery is ranked and bounded by Google's API; it does not guarantee all shops, 500 shops per category, or complete area coverage. Completed queries and seen Place IDs are deduplicated across runs.
+- Photo access is **up to 10 API-returned photos per place**, not the entire Google Maps gallery. Photo references are fetched fresh inside each photo step and never cached in workflow results. The selected photo ordering may change between requests; coverage of a single fixed gallery snapshot cannot be guaranteed.
+- A positive ID is saved as soon as a reader succeeds, before the shop finishes. All remaining photo slots are still processed. An empty results table means no successful UPI decode has been recorded; it does not prove no QR exists in the shop's gallery.
+- “New shops per run” counts completed/partial shop attempts, not the number of positive shops. On a limit stop, start another run to continue the saved discovery/pending queue. Already completed shops are skipped, including negatives.
+- **Pause** takes effect after an in-flight request/reader. **Resume** continues that job with its existing limits and partial photo-reader results. Completed photo steps are skipped. An unfinished photo may need another download to run a remaining reader, because original images are never stored.
+- API errors, billing/permission errors and exhausted request budgets stop the run rather than creating a request loop. Inspect activity, fix the configuration if needed, and start/resume appropriately. Failed shops remain pending for a later run; the same run does not hammer them repeatedly.
+- Results are observations decoded from photos, not independent verification of the current owner of a payment address. There are no payment requests or transactions.
+
+Review the [Places documentation](https://developers.google.com/maps/documentation/places/web-service/text-search), [photo limits](https://developers.google.com/maps/documentation/places/web-service/place-photos), and [Google Maps Platform content-use terms](https://cloud.google.com/maps-platform/terms), including extraction and derived-content restrictions, for your intended use. Images are not archived, but that alone does not establish compliance with all API terms.
+
+## Checks
+
+```bash
+npm test
+npm run build
+```
+
+With a production build and Chrome installed, `npm run test:ui` performs a fully offline browser/workflow smoke test. It uses a separate temporary dataset, a fake API key and mocked API responses; it never starts a real discovery run. Set `BROWSER_PATH` if Chrome is installed elsewhere. Screenshots are written to the ignored `test-results/` directory. The fixture closes the browser tab while its workflow runs, then reopens the results and verifies a downloadable CSV.
+
+Tests use local state, a mocked Redis REST service, mocked Google responses and a generated QR. They cover the original categories, strict locality filtering, pagination, duplicate prevention, a positive in photo 10, negative-record cleanup, immediate result persistence, request limits, owner authentication, CSV escaping and both actual QR readers. They make no billable calls. Build checks verify workflow compilation and production routing. Live Google access, cloud credentials and Vercel deployment are separate checks requiring your accounts and are not started by installation.

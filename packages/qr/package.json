@@ -1,0 +1,14 @@
+{
+  "name": "@explorer/qr",
+  "version": "1.0.1",
+  "type": "module",
+  "main": "index.mjs",
+  "files": [
+    "*.mjs"
+  ],
+  "dependencies": {
+    "sharp": "0.34.5",
+    "jsqr": "1.4.0",
+    "zxing-wasm": "3.1.9"
+  }
+}

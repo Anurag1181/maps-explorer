@@ -1,0 +1,9 @@
+node_modules/
+.next/
+.vercel/
+.workflow-data/
+.env*
+!.env.example
+data/
+test-results/
+/.swc

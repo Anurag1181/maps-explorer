@@ -1,0 +1,84 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { newJob, discover, beginShop, processPhoto, finishShop, chooseTask, pauseJob } from '../lib/engine.mjs';
+import { readState, updateState } from '../lib/store.mjs';
+import { clientFor } from '../lib/client.mjs';
+
+for (const key of ['VERCEL', 'UPSTASH_REDIS_REST_URL', 'UPSTASH_REDIS_REST_TOKEN']) delete process.env[key];
+
+test('paginated discovery deduplicates; tenth-photo UPI appears live; negative metadata is discarded; results survive restarts', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'explorer-engine-'));
+  process.env.EXPLORER_DATA_DIR = dir;
+  try {
+    const job = await newJob({ tags: ['0'], maxShops: 10, requestBudget: 100 });
+    const place = id => ({ id, displayName: { text: `${id} shop` }, primaryTypeDisplayName: { text: 'Kirana store' }, formattedAddress: 'HSR Layout Bengaluru 560102', addressComponents: [{ types: ['postal_code'], longText: '560102' }] });
+    let pages = 0;
+    const query = (await chooseTask(job.id)).query;
+    await discover(job.id, query, { client: {}, search: async (client, query, token) => {
+      pages++;
+      return token ? { places: [place('positive'), place('negative')] } : { places: [place('positive'), { ...place('outside'), formattedAddress: 'Different locality' }], nextPageToken: 'second' };
+    } });
+    assert.equal(pages, 2);
+    assert.equal(Object.keys((await readState()).pending).length, 2);
+    const resources = Array.from({ length: 10 }, (_, i) => ({ name: `private-photo-reference-${i}` }));
+    let downloads = 0, zxing = 0, jsqr = 0;
+    let removedPreviews = 0;
+    const dependencies = { preview: { publish: async () => ({ id: 'offline-preview', expiresAt: Date.now() + 10000, authors: [] }), remove: async id => { if (id) removedPreviews++; } }, client: {
+      photos: async id => id === 'negative' ? [] : resources,
+      photo: async photo => { downloads++; return Buffer.from(String(resources.indexOf(photo))); },
+    }, readQr: async (buffer, engine) => {
+      engine === 'zxing' ? zxing++ : jsqr++;
+      return { ids: buffer.toString() === '9' ? ['tenthphoto@bank'] : [], durationMs: 1 };
+    } };
+    assert.equal(await beginShop(job.id, 'positive', dependencies), 10);
+    for (let i = 0; i < 10; i++) await processPhoto(job.id, 'positive', i, dependencies);
+    assert.deepEqual((await readState()).positives.positive.upi_ids, ['tenthphoto@bank'], 'visible before the shop finishes');
+    assert.equal(downloads, 10);
+    assert.equal(zxing, 10);
+    assert.equal(jsqr, 9, 'successful ZXing result skips fallback');
+    assert.equal(removedPreviews, 10, 'each preview is removed after its photo finishes');
+    assert.equal((await readState()).job.current.preview, undefined);
+    await processPhoto(job.id, 'positive', 9, dependencies);
+    assert.equal(downloads, 10, 'replayed completed photo is not downloaded again');
+    await finishShop(job.id, 'positive');
+    await beginShop(job.id, 'negative', dependencies);
+    await finishShop(job.id, 'negative');
+    const state = await readState();
+    assert.equal(Object.keys(state.pending).length, 0);
+    assert.equal(state.seen.negative.status, 'no_upi');
+    assert(!('name' in state.seen.negative));
+    assert(!('results' in state.seen.negative));
+    assert.equal(Object.keys(state.positives).length, 1);
+    assert.equal(state.stats.photos, 10);
+    assert.equal(state.stats.duplicates, 1);
+    assert(!(await readFile(join(dir, 'state.json'), 'utf8')).includes('private-photo-reference'));
+    assert.deepEqual(await readdir(dir), ['state.json'], 'no image or crop files exist');
+    await pauseJob();
+    assert.equal((await chooseTask(job.id)).kind, 'done');
+    assert.equal((await readState()).job.status, 'paused');
+    const second = await newJob({ tags: ['0'], maxShops: 10, requestBudget: 100 });
+    await discover(second.id, query, { client: {}, search: async () => ({ places: [place('positive'), place('negative')] }) });
+    assert.equal(Object.keys((await readState()).pending).length, 0, 'completed negative and positive shops are not queued again');
+  } finally { delete process.env.EXPLORER_DATA_DIR; await rm(dir, { recursive: true, force: true }); }
+});
+
+test('request budget stops API calls before another request is sent', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'explorer-budget-'));
+  process.env.EXPLORER_DATA_DIR = dir;
+  process.env.GOOGLE_MAPS_API_KEY = 'offline-fixture-only';
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async (url, options) => { assert.equal(options.cache, 'no-store'); calls++; return new Response(JSON.stringify({ photos: [] }), { headers: { 'Content-Type': 'application/json' } }); };
+  try {
+    const job = await newJob({ tags: ['0'], requestBudget: 1 });
+    const client = await clientFor(job.id);
+    await client.photos('ChIJfixture');
+    await assert.rejects(client.photos('ChIJfixture'), /limit reached/);
+    assert.equal(calls, 1);
+    assert.equal((await readState()).job.status, 'budget_reached');
+    assert(!(await readFile(join(dir, 'state.json'), 'utf8')).includes('offline-fixture-only'));
+  } finally { globalThis.fetch = originalFetch; delete process.env.EXPLORER_DATA_DIR; delete process.env.GOOGLE_MAPS_API_KEY; await rm(dir, { recursive: true, force: true }); }
+});

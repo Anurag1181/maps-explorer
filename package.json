@@ -1,0 +1,28 @@
+{
+  "name": "google-maps-explorer-api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "22.x"
+  },
+  "scripts": {
+    "dev": "next dev --webpack --hostname 127.0.0.1 --port 3100",
+    "dev:node22": "npx --yes --package=node@22 -- node node_modules/next/dist/bin/next dev --webpack --hostname 127.0.0.1 --port 3100",
+    "build": "next build --webpack",
+    "start": "next start --hostname 127.0.0.1 --port 3100",
+    "test": "node --test test/*.test.mjs",
+    "test:ui": "node scripts/check-ui.mjs"
+  },
+  "dependencies": {
+    "@explorer/qr": "file:packages/qr",
+    "next": "16.5.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "workflow": "5.13.2"
+  },
+  "devDependencies": {
+    "playwright": "1.57.0",
+    "qrcode": "1.5.4"
+  }
+}
