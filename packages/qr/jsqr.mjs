@@ -58,7 +58,7 @@ async function decodePass(pipeline, found, seen, label) {
   }
 }
 
-export async function scanPhoto(buffer, { thorough = true, strategy } = {}) {
+export async function scanPhoto(buffer, { thorough = true } = {}) {
   // Re-encode to a bounded, correctly oriented RGB image before the decode passes.
   const normalized = await sharp(buffer, { limitInputPixels: 60_000_000 }).rotate()
     .flatten({ background: '#ffffff' }).toColourspace('srgb')
@@ -66,20 +66,28 @@ export async function scanPhoto(buffer, { thorough = true, strategy } = {}) {
   const { width, height } = await sharp(normalized).metadata();
   const found = [];
   const seen = new Set();
-  const base = () => sharp(normalized).resize({ width: 1600, height: 1600, fit: 'inside' });
-  await decodePass(base(), found, seen, 'full');
-  if (strategy === 'adaptive' && found.length) return { matches: found, decodedSymbols: seen.size, width, height };
+  const tiles = thorough ? overlappingTiles(width, height) : [];
+  const passes = [];
+  let tilesScanned = 0;
+  const runPass = async (pipeline, label) => {
+    await decodePass(pipeline, found, seen, label);
+    passes.push(label);
+  };
+  const base = () => sharp(normalized).resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true });
+  await runPass(base(), 'full');
   if (thorough) {
-    await decodePass(base().greyscale().normalise().sharpen(), found, seen, 'contrast');
-    if (strategy === 'adaptive') return { matches: found, decodedSymbols: seen.size, width, height };
+    await runPass(base().greyscale().normalise().sharpen(), 'contrast');
     if (Math.max(width, height) > 1800) {
-      await decodePass(sharp(normalized).resize({ width: 2800, height: 2800, fit: 'inside', withoutEnlargement: true }), found, seen, 'high-resolution');
+      await runPass(sharp(normalized).resize({ width: 2800, height: 2800, fit: 'inside', withoutEnlargement: true }), 'high-resolution');
     }
-    for (const [index, tile] of overlappingTiles(width, height).entries()) {
-      const crop = () => sharp(normalized).extract(tile).resize({ width: 1400, height: 1400, fit: 'inside' });
-      await decodePass(crop(), found, seen, `tile-${index + 1}`);
-      await decodePass(crop().greyscale().normalise().sharpen(), found, seen, `tile-${index + 1}-contrast`);
+    for (const [index, tile] of tiles.entries()) {
+      // Preserve source pixels: shrinking a half-frame crop can erase a small QR.
+      const crop = () => sharp(normalized).extract(tile);
+      await runPass(crop(), `tile-${index + 1}`);
+      await runPass(crop().greyscale().normalise().sharpen(), `tile-${index + 1}-contrast`);
+      tilesScanned++;
     }
   }
-  return { matches: found, decodedSymbols: seen.size, width, height };
+  return { matches: found, decodedSymbols: seen.size, width, height,
+    scan: { complete: true, tilesPlanned: tiles.length, tilesScanned, passes } };
 }

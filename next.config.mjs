@@ -1,8 +1,8 @@
 import { withWorkflow } from 'workflow/next';
 
 export default withWorkflow({
-  serverExternalPackages: ['@explorer/qr', 'sharp', 'jsqr', 'zxing-wasm'],
+  serverExternalPackages: ['@explorer/qr', 'sharp', 'jsqr'],
   outputFileTracingIncludes: {
-    '/*': ['./packages/qr/**/*', './node_modules/@explorer/qr/**/*', './node_modules/zxing-wasm/dist/reader/*.wasm', './starter/*.csv'],
+    '/*': ['./packages/qr/**/*', './node_modules/@explorer/qr/**/*', './starter/*.csv'],
   },
 });

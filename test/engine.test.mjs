@@ -24,21 +24,20 @@ test('paginated discovery deduplicates; tenth-photo UPI appears live; negative m
     assert.equal(pages, 2);
     assert.equal(Object.keys((await readState()).pending).length, 2);
     const resources = Array.from({ length: 10 }, (_, i) => ({ name: `private-photo-reference-${i}` }));
-    let downloads = 0, zxing = 0, jsqr = 0;
+    let downloads = 0, jsqr = 0;
     let removedPreviews = 0;
     const dependencies = { preview: { publish: async () => ({ id: 'offline-preview', expiresAt: Date.now() + 10000, authors: [] }), remove: async id => { if (id) removedPreviews++; } }, client: {
       photos: async id => id === 'negative' ? [] : resources,
       photo: async photo => { downloads++; return Buffer.from(String(resources.indexOf(photo))); },
-    }, readQr: async (buffer, engine) => {
-      engine === 'zxing' ? zxing++ : jsqr++;
+    }, readQr: async buffer => {
+      jsqr++;
       return { ids: buffer.toString() === '9' ? ['tenthphoto@bank'] : [], durationMs: 1 };
     } };
     assert.equal(await beginShop(job.id, 'positive', dependencies), 10);
     for (let i = 0; i < 10; i++) await processPhoto(job.id, 'positive', i, dependencies);
     assert.deepEqual((await readState()).positives.positive.upi_ids, ['tenthphoto@bank'], 'visible before the shop finishes');
     assert.equal(downloads, 10);
-    assert.equal(zxing, 10);
-    assert.equal(jsqr, 9, 'successful ZXing result skips fallback');
+    assert.equal(jsqr, 10, 'jsQR scans every photo');
     assert.equal(removedPreviews, 10, 'each preview is removed after its photo finishes');
     assert.equal((await readState()).job.current.preview, undefined);
     await processPhoto(job.id, 'positive', 9, dependencies);
@@ -53,6 +52,7 @@ test('paginated discovery deduplicates; tenth-photo UPI appears live; negative m
     assert(!('results' in state.seen.negative));
     assert.equal(Object.keys(state.positives).length, 1);
     assert.equal(state.stats.photos, 10);
+    assert(state.logs.filter(entry => entry.event === 'READER_START').every(entry => entry.engine === 'jsqr'), 'all photo analysis uses jsQR');
     assert.equal(state.stats.duplicates, 1);
     assert(!(await readFile(join(dir, 'state.json'), 'utf8')).includes('private-photo-reference'));
     assert.deepEqual(await readdir(dir), ['state.json'], 'no image or crop files exist');

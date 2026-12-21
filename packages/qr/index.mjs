@@ -7,20 +7,19 @@ export async function makePreview(buffer) {
     .flatten({ background: '#ffffff' }).jpeg({ quality: 75 }).toBuffer();
 }
 
-export async function readQr(buffer, engine, timeout = 80000) {
-  if (!['zxing', 'jsqr'].includes(engine)) throw new Error('Unknown QR reader');
-  const worker = new Worker(new URL('./worker.mjs', import.meta.url), { workerData: { engine } });
+export async function readQr(buffer, timeout = 80000) {
+  const worker = new Worker(new URL('./worker.mjs', import.meta.url));
   try {
     return await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { reject(new Error(`${engine} reader timed out`)); void worker.terminate(); }, timeout);
+      const timer = setTimeout(() => { reject(new Error('jsQR reader timed out')); void worker.terminate(); }, timeout);
       const finish = callback => value => { clearTimeout(timer); callback(value); };
       worker.once('error', finish(reject));
-      worker.once('exit', finish(code => reject(new Error(`${engine} reader exited (${code})`))));
+      worker.once('exit', finish(code => reject(new Error(`jsQR reader exited (${code})`))));
       worker.on('message', message => {
         if (message.ready) {
           const bytes = Uint8Array.from(buffer);
           worker.postMessage(bytes, [bytes.buffer]);
-        } else if (message.error) finish(reject)(new Error(`${engine} reader failed`));
+        } else if (message.error) finish(reject)(new Error('jsQR reader failed'));
         else finish(resolve)(message);
       });
     });

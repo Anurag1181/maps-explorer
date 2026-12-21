@@ -75,6 +75,7 @@ try {
   try { await page.locator('.tag').first().waitFor(); }
   catch (error) { console.error('Fixture page:', await page.locator('body').innerText()); throw error; }
   assert.equal(await page.locator('.tag').count(), 50);
+  assert.equal(await page.getByRole('checkbox').count(), 0, 'single-reader mode has no reader selector');
   await page.getByRole('button', { name: 'Clear', exact: true }).click();
   await page.locator('.tag').first().click();
   await page.getByLabel('New shops per run').fill('1');
@@ -106,6 +107,8 @@ try {
   assert.equal(state.positives?.[0]?.upi_ids[0], 'offlinefixture@bank');
   assert.equal(state.job.status, 'shop_limit_reached');
   assert(state.logs.some(entry => entry.event === 'READER_RESULT'));
+  assert(state.logs.filter(entry => entry.event === 'READER_START').every(entry => entry.engine === 'jsqr'), 'production workflow uses jsQR only');
+  assert(state.logs.filter(entry => entry.event === 'READER_RESULT').every(entry => entry.scan?.complete && entry.scan.tilesScanned === 9 && entry.scan.tilesPlanned === 9), 'every completed photo checks all overlapping sections');
   assert.equal(state.starter.completed, 1);
   assert.equal(state.starter.queued, 0);
   assert.equal(await readFile(join(root, 'starter.csv'), 'utf8'), starterCsv, 'starter CSV remains unchanged');
